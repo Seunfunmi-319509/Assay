@@ -1,14 +1,15 @@
 # Dependency update automation.
 
-# Decision (issue #132, recorded 2026-09-28): enable Dependabot for the three
+# Decision (issue #132, recorded 2026-09-28): enable Dependabot for the
 # ecosystems this repository actually uses -- Go modules, Cargo (the Soroban
-# contract), and GitHub Actions -- on a weekly cadence.
+# contract), and GitHub Actions -- on a weekly cadence. npm, for the TypeScript
+# example, was added by #604.
 #
 # Why weekly: Assay has one direct Go dependency and a small Cargo tree, so
 # daily PRs would be noise against a tree that changes slowly. Weekly batches
 # the review work without letting anything drift for months.
 #
-# Interaction with the merge gate: every ecosystem below touches a path that
+# Interaction with the merge gate: every ecosystem except npm touches a path that
 # scripts/merge-gate.sh owns -- go.mod and go.sum, the contract's
 # assay-contracts/Cargo.toml and assay-contracts/Cargo.lock, and the
 # .github/workflows directory for action bumps -- so Dependabot PRs are
@@ -17,6 +18,11 @@
 # dependency PRs: they are generated unattended but can never merge
 # unattended. Unattended automated merging of dependency changes is
 # explicitly rejected by this decision.
+#
+# npm is the exception: nothing Assay ships or deploys is built from
+# examples/typescript-frontend, so the gate does not own its package files. Its
+# updates are grouped into one PR a week, and the TypeScript example workflow
+# builds and tests each one.
 #
 # Action pinning strategy: a tag is mutable upstream, so every workflow step
 # is pinned to a full commit SHA with the version in a comment (#132, made
@@ -39,3 +45,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  - package-ecosystem: npm
+    directory: /examples/typescript-frontend
+    schedule:
+      interval: weekly
+    groups:
+      typescript-example:
+        patterns: ["*"]
