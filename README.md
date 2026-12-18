@@ -74,6 +74,7 @@ Call `get_safety`, run the binary, consume the API.
 | [docs/integrating.md](docs/integrating.md) | How your contract calls `get_safety` and gates on both severity and the bitset |
 | [docs/contract-interface.md](docs/contract-interface.md) | `get_safety(asset)` design and the `evidence_hash` encoding |
 | [docs/checks.md](docs/checks.md) | Each mechanic Assay checks, and what it can and cannot conclude |
+| [docs/networks.md](docs/networks.md) | How each check behaves on testnet: choosing the network, undetermined rules, the evidence binding and the `ASSAY_NETWORK` caveat |
 | [docs/cli.md](docs/cli.md) | The `assay` binary: scan, attestation, verify, diff, history, serve |
 | [docs/api.md](docs/api.md) | Every HTTP endpoint, and the JSON each one returns |
 | [docs/serving.md](docs/serving.md) | Operating `assay serve`: flags, history state and backups, probes, metrics, rate limits, reverse proxy, hardened systemd unit |
@@ -105,6 +106,7 @@ Check an attestation, investigate a verdict, audit what Assay claims.
 | [docs/fail-closed.md](docs/fail-closed.md) | Every place a failure could influence the answer, classified as fail-closed or not, with the evidence |
 | [docs/ever-escalated-marker.md](docs/ever-escalated-marker.md) | Design (not implemented): an on-chain record that closes the reputation/attribution threat class |
 | [docs/threat-model.md](docs/threat-model.md) | The actors, what each can do, and which attacks Assay defends against, accepts, or scopes out |
+| [docs/issuer-domain-lapse.md](docs/issuer-domain-lapse.md) | Measurement of issuer home_domains that lapsed or no longer serve a stellar.toml, with mitigation proposal |
 | [docs/review-scope.md](docs/review-scope.md) | External security review scope: in-scope contract entrypoints, every invariant mapped to its test (or flagged), and what is excluded |
 | [docs/offline-bundle.md](docs/offline-bundle.md) | Archiving the exact source bytes behind an attestation, and verifying them without a network |
 | [docs/eval.md](docs/eval.md) | Labelled trap/legitimate set and current results |
