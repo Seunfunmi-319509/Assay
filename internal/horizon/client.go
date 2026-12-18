@@ -374,10 +374,7 @@ type Client struct {
 	// If BaseURLs is non-empty, BaseURL is ignored and the list is used;
 	// the first URL in the list is also the default for evidence URL
 	// purposes when no other URL is available.
-	BaseURLs []string
-	// LastURL is the last URL that successfully answered a request, for
-	// evidence attribution. It is updated after each successful fetch.
-	LastURL   string
+	BaseURLs  []string
 	HTTP      *http.Client
 	UserAgent string
 }
@@ -656,8 +653,6 @@ func (c *Client) getWithLedger(ctx context.Context, path string, out any) (int64
 			}
 			return 0, fmt.Errorf("horizon: decode %s on %s: trailing data: %w", path, url, err)
 		}
-		// Record the URL that answered for evidence attribution.
-		c.LastURL = url
 		return ledgerSeq, nil
 	}
 
