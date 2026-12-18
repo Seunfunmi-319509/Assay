@@ -59,6 +59,9 @@ clean bill of health. `TestExpiredNegativeIsNotServedAsAPositive` pins it.
 Within the TTL the cached negative *is* served — that is what caching means —
 but it is served with its true age, so nothing claims it was just checked.
 
+Expired entries are dropped at most once per TTL, when a new answer is stored, so
+an asset looked up once and never again does not stay in memory.
+
 A **failure is never cached**. An outage returns an error, uncached, so recovery
 is picked up on the next lookup instead of being masked by a stored 429.
 
