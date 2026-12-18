@@ -172,6 +172,13 @@ matching section — see [CONTRIBUTING.md](CONTRIBUTING.md#changelog).
   well as plain-text asset lists; `/readyz` and `/metrics` expose scheduled
   observation state and failures
   ([#770](https://github.com/use-assay/Assay/issues/770)–[#773](https://github.com/use-assay/Assay/issues/773)).
+- **2026-12-18 — UI in French and Spanish.** The web UI at `/` reads every
+  string from a per-language catalog (`en`, `fr`, `es`) that follows the
+  translated glossaries in `docs/i18n/`. It picks the language from `?lang=`,
+  then the browser's languages, and a switcher persists the choice in
+  `?lang=`. API values (severity, accountability, state) are unchanged and
+  untranslated, and so is the JSON API
+  ([#620](https://github.com/use-assay/Assay/issues/620)).
 - **2026-12-17 — contract holders.** `holder=` on `GET /api/v1/scan` accepts
   a `C…` contract. Its balance entry in the asset's Stellar Asset Contract is
   read over Stellar RPC and reported with the trustline reasoning, attributed
