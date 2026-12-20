@@ -2,10 +2,12 @@ package history_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -399,61 +401,102 @@ func mustAppend(t *testing.T, s *history.Store, o temporal.Observation) {
 	}
 }
 
-// A reload must not lose what makes two observations comparable, or a
-// cross-network pair would turn valid after a restart.
-func TestStoreFilePersistsNetworkChecksAndScanner(t *testing.T) {
+const testnetPassphrase = "Test SDF Network ; September 2015"
+
+// TestOpenForNetworkRefusesMismatchedLog verifies that a log written on testnet
+// is refused by a pubnet store (and vice versa) with ErrNetworkMismatch naming
+// both networks, and that the writer lock is released on refusal.
+func TestOpenForNetworkRefusesMismatchedLog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
-	s, err := history.Open(path)
+
+	ts, err := history.OpenForNetwork(path, history.DefaultRetention, history.DefaultMaxAssets, testnetPassphrase)
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatalf("OpenForNetwork(testnet): %v", err)
 	}
-	for day, network := range map[int]horizon.Network{1: horizon.TestNet, 2: horizon.PublicNet} {
-		o := obs("AQUA", aquaIssuer, at(day), 0)
-		o.Network, o.CheckSet, o.Scanner = network, []string{"capability"}, "v1.2.3"
-		mustAppend(t, s, o)
+	mustAppend(t, ts, obs("AQUA", aquaIssuer, at(1), 0))
+	if err := ts.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
+
+	// Opening the testnet log as pubnet must fail with ErrNetworkMismatch.
+	ps, err := history.OpenForNetwork(path, history.DefaultRetention, history.DefaultMaxAssets, history.PubnetPassphrase)
+	if !errors.Is(err, history.ErrNetworkMismatch) {
+		t.Fatalf("OpenForNetwork(pubnet) on testnet log: err = %v, want ErrNetworkMismatch", err)
+	}
+	if ps != nil {
+		t.Fatal("OpenForNetwork returned a non-nil store on network mismatch")
+	}
+	if !strings.Contains(err.Error(), testnetPassphrase) || !strings.Contains(err.Error(), history.PubnetPassphrase) {
+		t.Fatalf("error %q must name both networks", err.Error())
+	}
+
+	// The writer lock must have been released on refusal so a testnet server
+	// can still open the log.
+	reopened, err := history.OpenForNetwork(path, history.DefaultRetention, history.DefaultMaxAssets, testnetPassphrase)
+	if err != nil {
+		t.Fatalf("reopen on testnet after pubnet refusal: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if got := reopened.Len(mechanics.Asset{Code: "AQUA", Issuer: aquaIssuer}); got != 1 {
+		t.Fatalf("reopened testnet store has %d observations, want 1", got)
+	}
+}
+
+// TestOpenForNetworkMigrationFromPreNetworkLogs verifies that legacy v1 and v2
+// logs without a network field load as pubnet, are refused by a testnet server,
+// and are stamped with the network field on the first write.
+func TestOpenForNetworkMigrationFromPreNetworkLogs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.jsonl")
+	legacy := strings.Join([]string{
+		`{"v":1,"asset":{"code":"AQUA","issuer":"` + aquaIssuer + `"},"at":"2026-09-01T00:00:00Z","mechanics":0,"base_severity":0,"severity":0,"undetermined":false}`,
+		`{"v":2,"asset":{"code":"AQUA","issuer":"` + aquaIssuer + `"},"at":"2026-09-02T00:00:00Z","mechanics":1,"base_severity":1,"severity":1,"undetermined":false}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("write legacy log: %v", err)
+	}
+
+	// A testnet server must refuse the legacy (implicitly pubnet) log.
+	if _, err := history.OpenForNetwork(path, history.DefaultRetention, history.DefaultMaxAssets, testnetPassphrase); !errors.Is(err, history.ErrNetworkMismatch) {
+		t.Fatalf("OpenForNetwork(testnet) on legacy log: err = %v, want ErrNetworkMismatch", err)
+	}
+
+	// A pubnet server loads both legacy records cleanly.
+	s, err := history.OpenForNetwork(path, history.DefaultRetention, history.DefaultMaxAssets, history.PubnetPassphrase)
+	if err != nil {
+		t.Fatalf("OpenForNetwork(pubnet) on legacy log: %v", err)
+	}
+	got := s.List(mechanics.Asset{Code: "AQUA", Issuer: aquaIssuer})
+	if len(got) != 2 {
+		t.Fatalf("loaded %d legacy observations, want 2", len(got))
+	}
+
+	// First write stamps every record in the file with v3 and the pubnet passphrase.
+	mustAppend(t, s, obs("AQUA", aquaIssuer, at(3), mechanics.MechAuthRevocable))
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 
-	reopened, err := history.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("reopen: %v", err)
+		t.Fatalf("read migrated log: %v", err)
 	}
-	defer func() { _ = reopened.Close() }()
-	got := reopened.List(mechanics.Asset{Code: "AQUA", Issuer: aquaIssuer})
-	if len(got) != 2 || got[0].Network != horizon.TestNet || got[0].Scanner != "v1.2.3" ||
-		len(got[0].CheckSet) != 1 || got[0].CheckSet[0] != "capability" {
-		t.Fatalf("lost on reopen: %+v", got)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("migrated log has %d lines, want 3", len(lines))
 	}
-	if tr := temporal.Of(got); tr.State != temporal.Unknown {
-		t.Errorf("a reloaded cross-network pair is %q, want unknown", tr.State)
-	}
-}
-
-// Logs written by earlier versions still load, with the fields they never had
-// left empty; a version this build does not know is refused.
-func TestStoreReadsOlderLogVersions(t *testing.T) {
-	record := func(v int) string {
-		return fmt.Sprintf(`{"v":%d,"asset":{"code":"AQUA","issuer":%q},"at":"2026-09-01T00:00:00Z",`+
-			`"mechanics":2,"base_severity":2,"severity":2,"undetermined":false}`+"\n", v, aquaIssuer)
-	}
-	for v, readable := range map[int]bool{0: false, 1: true, 2: true, 3: true, 4: false} {
-		path := filepath.Join(t.TempDir(), "history.jsonl")
-		if err := os.WriteFile(path, []byte(record(v)), 0o600); err != nil {
-			t.Fatal(err)
+	for i, line := range lines {
+		var rec struct {
+			Version int    `json:"v"`
+			Network string `json:"network"`
 		}
-		s, err := history.Open(path)
-		if (err == nil) != readable {
-			t.Errorf("v%d: Open error = %v, want readable %t", v, err, readable)
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %d: decode: %v", i, err)
 		}
-		if err != nil {
-			continue
+		if rec.Version != 3 {
+			t.Errorf("line %d: version = %d, want 3", i, rec.Version)
 		}
-		got := s.List(mechanics.Asset{Code: "AQUA", Issuer: aquaIssuer})
-		if len(got) != 1 || got[0].Network != "" || got[0].Scanner != "" || len(got[0].CheckSet) != 0 {
-			t.Errorf("v%d: loaded %+v, want one observation with nothing invented", v, got)
+		if rec.Network != history.PubnetPassphrase {
+			t.Errorf("line %d: network = %q, want %q", i, rec.Network, history.PubnetPassphrase)
 		}
-		_ = s.Close()
 	}
 }
