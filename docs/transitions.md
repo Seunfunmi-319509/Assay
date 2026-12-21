@@ -137,8 +137,9 @@ issuer or a curator. An identity recorded on only one side counts as a
 difference, because a change there cannot be ruled out.
 
 Upgrading `assay serve` to the first version that records these fields therefore
-gives each asset with stored history one `unknown` transition, between its last
-old observation and its first new one.
+gives each asset with stored history one transition with `scanner_changed: true`,
+between its last old observation and its first new one. The history log reads an
+old record as pubnet, so that pair is still compared.
 
 Two limits:
 

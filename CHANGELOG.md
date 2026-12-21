@@ -158,6 +158,18 @@ matching section — see [CONTRIBUTING.md](CONTRIBUTING.md#changelog).
   private Horizon passphrases (#747). Reports explain skipped SAC admin
   reads in `sources` (#744).
 
+- **2026-12-18 — transitions know what they compare.** Observations in
+  `GET /api/v1/history` and `assay diff -json` carry `network` and `checks`, and
+  history also carries `scanner`. Observations from different networks are
+  `unknown`, never a change. Movement between different scanner builds or check
+  sets has `attribution: scanner` and `scanner_changed: true`. The history log
+  writes version 3 and still reads 1 and 2, as pubnet; an older `assay` cannot
+  read it after an upgrade ([#615](https://github.com/use-assay/Assay/issues/615)).
+- **2026-12-18 — `assay serve` no longer grows with every new asset.** The source
+  caches kept each expired entry and finished request until the same key was
+  asked for again. Both are now dropped. Found by the new soak test
+  ([#618](https://github.com/use-assay/Assay/issues/618)).
+
 - **2026-12-18 — `assay doctor`, startup monitor, changelog gate, one Go
   version source.** `assay doctor` resolves the effective network, Horizon,
   Soroban RPC and StellarExpert settings from flags and environment, probes

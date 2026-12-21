@@ -213,8 +213,11 @@ The store lives in [`internal/history`](../internal/history):
    either shape cannot be read as this one. `accountability` is persisted so a
    reopened log can still derive an accountability movement; older records
    without the field load with it empty rather than failing to open. Version 3
-  added `network`, `checks` and `scanner` under the same rule. A version this
-  build does not know is refused, so an older `assay` cannot open a newer log.
+   added `network`, `checks` and `scanner`. A record without `checks` or
+   `scanner` loads with them empty; one without `network` is read as pubnet. A
+   log for another network is refused at startup, and so is an observation from
+   another network when it is appended. A version this
+   build does not know is refused, so an older `assay` cannot open a newer log.
 
 ### Durability and writers
 
