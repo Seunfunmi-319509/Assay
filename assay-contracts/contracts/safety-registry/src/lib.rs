@@ -111,16 +111,36 @@ pub const POLICY_MASK_FREEZE_INCLUSIVE: u32 = MECH_AUTH_REVOCABLE | MECH_CLAWBAC
 /// exhaustive under version 3 no longer compiles, and a consumer decoding the
 /// enum must learn the new case. Version 5 adds `evidence_hash` and
 /// `preimage_version` to the published [`Attested`] event so it reconstructs
-/// the complete stored attestation. Version 6 adds
-/// [`SafetyRegistry::attest_as`] and [`SafetyRegistry::revoke_as`], the
-/// self-authorised writes behind [`SafetyRegistry::quorum`], with the
-/// [`AttestedBy`] and [`RevokedBy`] events; [`SafetyRegistry::get_attestation`]
-/// now returns the more recent of the admin's two possible entries.
+/// the complete stored attestation. Version 6 makes `preimage_version` a
+/// caller-supplied argument of [`Self::attest`] and a field of [`Attestation`]
+/// instead of a constant the contract stamped, validated against
+/// [`MIN_PREIMAGE_VERSION`]`..=`[`MAX_PREIMAGE_VERSION`] and refused with
+/// [`Error::InvalidPreimageVersion`]
+/// (#609). It also adds [`SafetyRegistry::attest_as`] and
+/// [`SafetyRegistry::revoke_as`], the self-authorised writes behind
+/// [`SafetyRegistry::quorum`], with the [`AttestedBy`] and [`RevokedBy`]
+/// events; [`SafetyRegistry::get_attestation`] returns the more recent of the
+/// admin's two possible entries.
 pub const INTERFACE_VERSION: u32 = 6;
 
-/// The preimage encoding recorded with every write: v4, which binds the
-/// scanner identity.
-const PREIMAGE_VERSION: u32 = 4;
+/// The oldest evidence preimage encoding a write may name:
+/// `assay-evidence-v1`, under which the first attestations were hashed.
+pub const MIN_PREIMAGE_VERSION: u32 = 1;
+
+/// The newest evidence preimage encoding this build of the registry knows:
+/// `assay-evidence-v4` (scanner identity, network and check set bound).
+///
+/// The registry stores the version the writer names rather than stamping one
+/// of its own (#609). Before interface version 6 it stamped a constant `4` on
+/// every write, so a hash produced under v1–v3 was recorded as v4 and failed
+/// `assay verify` under the encoding it claimed, and the first v5 would have
+/// made every new write wrong until a redeploy. A version above this bound is
+/// refused with [`Error::InvalidPreimageVersion`]: a scanner that has moved to
+/// an encoding this registry has never heard of cannot have its claim recorded
+/// here until the registry is redeployed knowing it, which fails loudly rather
+/// than storing a number nobody can check. The Go side's `attest.MaxPreimageVersion`
+/// is pinned to the same value by the ABI drift test.
+pub const MAX_PREIMAGE_VERSION: u32 = 4;
 
 /// Event emitted on every successful `attest` write. Rejected attestations
 /// publish nothing, so observers never see writes that did not happen.
@@ -281,6 +301,9 @@ pub struct Attestation {
     pub flags: u32,
     /// SHA-256 over the canonical evidence bundle, as in [`Safety`].
     pub evidence_hash: BytesN<32>,
+    /// The preimage encoding that produced `evidence_hash`, as in [`Safety`].
+    /// Supplied by the writer, never assumed by the contract (#609).
+    pub preimage_version: u32,
 }
 
 /// A stored safety attestation for one asset.
@@ -401,6 +424,11 @@ pub enum Error {
     /// checked here — see [`validate_asset_address`] for the decision and for
     /// what the caller owns instead (#349).
     InvalidAsset = 8,
+    /// The `preimage_version` argument is outside
+    /// [`MIN_PREIMAGE_VERSION`]`..=`[`MAX_PREIMAGE_VERSION`]: zero, or an
+    /// encoding this registry does not know. Rejected so the stored version is
+    /// always one a verifier can render, never a guess (#609).
+    InvalidPreimageVersion = 9,
 }
 
 /// Extends the contract instance's TTL to the network maximum. Extending the
@@ -437,6 +465,7 @@ fn validate_attestation(
     admin: &Address,
     severity: u32,
     flags: u32,
+    preimage_version: u32,
 ) -> Result<(), Error> {
     validate_asset_address(env, asset, admin)?;
     if severity > SEVERITY_CRITICAL {
@@ -444,6 +473,9 @@ fn validate_attestation(
     }
     if flags & CONFISCATION_MASK != 0 && severity < SEVERITY_HIGH {
         return Err(Error::InconsistentAttestation);
+    }
+    if !(MIN_PREIMAGE_VERSION..=MAX_PREIMAGE_VERSION).contains(&preimage_version) {
+        return Err(Error::InvalidPreimageVersion);
     }
     Ok(())
 }
@@ -721,6 +753,13 @@ impl SafetyRegistry {
     /// [`Error::InvalidAsset`]; see [`validate_asset_address`] for what that
     /// check can and cannot establish (#349).
     ///
+    /// `preimage_version` names the encoding that produced `evidence_hash`
+    /// (`assay attestation -raw` prints it as `preimage_version`). It is stored
+    /// exactly as given, so a verifier renders the evidence under the encoding
+    /// that actually produced the hash. A value outside
+    /// [`MIN_PREIMAGE_VERSION`]`..=`[`MAX_PREIMAGE_VERSION`] is refused with
+    /// [`Error::InvalidPreimageVersion`] (#609).
+    ///
     /// Emits an [`Attested`] event with every field of the newly stored
     /// `Safety` value, allowing an indexer to reconstruct the attestation.
     pub fn attest(
@@ -729,6 +768,7 @@ impl SafetyRegistry {
         severity: u32,
         flags: u32,
         evidence_hash: BytesN<32>,
+        preimage_version: u32,
     ) -> Result<(), Error> {
         let admin: Address = env
             .storage()
@@ -737,9 +777,7 @@ impl SafetyRegistry {
             .ok_or(Error::NotInitialized)?;
         admin.require_auth();
 
-        validate_attestation(&env, &asset, &admin, severity, flags)?;
-
-        let preimage_version = PREIMAGE_VERSION;
+        validate_attestation(&env, &asset, &admin, severity, flags, preimage_version)?;
 
         write_attestation(
             &env,
@@ -768,8 +806,9 @@ impl SafetyRegistry {
     ///
     /// A batch is applied whole or not at all. Every element is validated
     /// before the first write, so a batch containing one bad element returns
-    /// [`Error::InvalidAsset`], [`Error::InvalidSeverity`] or
-    /// [`Error::InconsistentAttestation`] and stores nothing: there is no view
+    /// [`Error::InvalidAsset`], [`Error::InvalidSeverity`],
+    /// [`Error::InconsistentAttestation`] or [`Error::InvalidPreimageVersion`]
+    /// and stores nothing: there is no view
     /// in which some assets were re-attested and others silently were not.
     /// Nothing is truncated or skipped to make a partly-bad batch fit.
     ///
@@ -830,7 +869,14 @@ impl SafetyRegistry {
         // what makes the batch all-or-nothing at the contract level rather than
         // only by the host's transaction rollback.
         for a in attestations.iter() {
-            validate_attestation(&env, &a.asset, &admin, a.severity, a.flags)?;
+            validate_attestation(
+                &env,
+                &a.asset,
+                &admin,
+                a.severity,
+                a.flags,
+                a.preimage_version,
+            )?;
         }
 
         if attestations.is_empty() {
@@ -840,7 +886,6 @@ impl SafetyRegistry {
         // Phase two: write. One ledger timestamp for the whole batch, read once
         // so every element agrees on it.
         let attested_at = env.ledger().timestamp();
-        let preimage_version = PREIMAGE_VERSION;
         for a in attestations.iter() {
             write_attestation(
                 &env,
@@ -849,7 +894,7 @@ impl SafetyRegistry {
                 a.flags,
                 a.evidence_hash.clone(),
                 attested_at,
-                preimage_version,
+                a.preimage_version,
             );
         }
         extend_instance(&env);
@@ -972,6 +1017,7 @@ impl SafetyRegistry {
         severity: u32,
         flags: u32,
         evidence_hash: BytesN<32>,
+        preimage_version: u32,
     ) -> Result<(), Error> {
         let admin = require_admin(&env)?;
         attestor.require_auth();
@@ -979,7 +1025,7 @@ impl SafetyRegistry {
         if asset == attestor {
             return Err(Error::InvalidAsset);
         }
-        validate_attestation(&env, &asset, &admin, severity, flags)?;
+        validate_attestation(&env, &asset, &admin, severity, flags, preimage_version)?;
 
         let attested_at = env.ledger().timestamp();
         let key = DataKey::Attestation(attestor.clone(), asset.clone());
@@ -990,7 +1036,7 @@ impl SafetyRegistry {
                 flags,
                 evidence_hash: evidence_hash.clone(),
                 attested_at,
-                preimage_version: PREIMAGE_VERSION,
+                preimage_version,
             },
         );
         extend_attestation(&env, &key);
@@ -1004,7 +1050,7 @@ impl SafetyRegistry {
             flags,
             evidence_hash,
             attested_at,
-            preimage_version: PREIMAGE_VERSION,
+            preimage_version,
         }
         .publish(&env);
         Ok(())

@@ -31,11 +31,11 @@ fn attest_signed_by(
             invoke: &MockAuthInvoke {
                 contract: &client.address,
                 fn_name: "attest_as",
-                args: (attestor, asset, severity, 0u32, hash(env)).into_val(env),
+                args: (attestor, asset, severity, 0u32, hash(env), 4u32).into_val(env),
                 sub_invokes: &[],
             },
         }])
-        .try_attest_as(attestor, asset, &severity, &0, &hash(env))
+        .try_attest_as(attestor, asset, &severity, &0, &hash(env), &4)
         .is_ok()
 }
 
@@ -140,7 +140,7 @@ fn revoke_as_without_an_entry_is_not_attested() {
     let (env, client, _) = setup();
     let asset = Address::generate(&env);
     // The admin's own attestation does not make a stranger's entry exist.
-    client.attest(&asset, &SEVERITY_CLEAR, &0, &hash(&env));
+    client.attest(&asset, &SEVERITY_CLEAR, &0, &hash(&env), &4);
 
     let res = client.try_revoke_as(&Address::generate(&env), &asset);
     assert_eq!(res, Err(Ok(Error::NotAttested)));
@@ -159,7 +159,7 @@ fn attest_as_and_revoke_as_require_init() {
     let (attestor, asset) = (Address::generate(&env), Address::generate(&env));
 
     assert_eq!(
-        client.try_attest_as(&attestor, &asset, &SEVERITY_CLEAR, &0, &hash(&env)),
+        client.try_attest_as(&attestor, &asset, &SEVERITY_CLEAR, &0, &hash(&env), &4),
         Err(Ok(Error::NotInitialized))
     );
     assert_eq!(
@@ -184,25 +184,25 @@ fn attest_as_validates_exactly_as_attest_does() {
     for severity in SEVERITY_CLEAR..=SEVERITY_CRITICAL + 1 {
         for flags in 0..(MECH_BLOCKLISTED << 1) {
             assert_eq!(
-                client.try_attest_as(&attestor, &sac, &severity, &flags, &hash(&env)),
-                client.try_attest(&sac, &severity, &flags, &hash(&env)),
+                client.try_attest_as(&attestor, &sac, &severity, &flags, &hash(&env), &4),
+                client.try_attest(&sac, &severity, &flags, &hash(&env), &4),
                 "severity {severity}, flags {flags:#b}"
             );
         }
     }
     for asset in [&client.address, &admin, &account] {
         assert_eq!(
-            client.try_attest_as(&attestor, asset, &SEVERITY_CLEAR, &0, &hash(&env)),
+            client.try_attest_as(&attestor, asset, &SEVERITY_CLEAR, &0, &hash(&env), &4),
             Err(Ok(Error::InvalidAsset))
         );
         assert_eq!(
-            client.try_attest(asset, &SEVERITY_CLEAR, &0, &hash(&env)),
+            client.try_attest(asset, &SEVERITY_CLEAR, &0, &hash(&env), &4),
             Err(Ok(Error::InvalidAsset))
         );
     }
     // The writer is never the subject, whoever the writer is.
     assert_eq!(
-        client.try_attest_as(&attestor, &attestor, &SEVERITY_CLEAR, &0, &hash(&env)),
+        client.try_attest_as(&attestor, &attestor, &SEVERITY_CLEAR, &0, &hash(&env), &4),
         Err(Ok(Error::InvalidAsset))
     );
 }
@@ -220,6 +220,7 @@ fn attest_as_and_revoke_as_events_carry_the_attestor() {
         &SEVERITY_HIGH,
         &MECH_CLAWBACK_ENABLED,
         &hash(&env),
+        &4,
     );
     let data: Map<Symbol, soroban_sdk::Val> = Map::from_array(
         &env,
@@ -273,7 +274,7 @@ fn attest_as_extends_ttl_to_network_max() {
     let seq = env.ledger().sequence();
     env.ledger().set_sequence_number(seq + 10_000);
 
-    client.attest_as(&attestor, &asset, &SEVERITY_CLEAR, &0, &hash(&env));
+    client.attest_as(&attestor, &asset, &SEVERITY_CLEAR, &0, &hash(&env), &4);
 
     let max = max_ttl(&env, &client);
     let entry = env.as_contract(&client.address, || {
@@ -297,6 +298,7 @@ fn attest_as_is_invisible_to_the_single_attestor_reads() {
         &SEVERITY_CLEAR,
         &0,
         &hash(&env),
+        &4,
     );
 
     assert_eq!(client.get_safety(&asset), None);
@@ -321,11 +323,11 @@ fn quorum_end_to_end_through_attest_as() {
     let quorum = || client.quorum(&asset, &set, &2, &600);
     let safe = || client.is_safe_quorum(&asset, &set, &2, &SEVERITY_MEDIUM, &600);
 
-    client.attest_as(&a, &asset, &SEVERITY_CLEAR, &0, &hash(&env));
+    client.attest_as(&a, &asset, &SEVERITY_CLEAR, &0, &hash(&env), &4);
     assert_eq!(quorum(), Quorum::Unavailable(1));
     assert!(!safe());
 
-    client.attest_as(&b, &asset, &SEVERITY_CLEAR, &0, &hash(&env));
+    client.attest_as(&b, &asset, &SEVERITY_CLEAR, &0, &hash(&env), &4);
     match quorum() {
         Quorum::Met(s) => assert_eq!((s.severity, s.flags), (SEVERITY_CLEAR, 0)),
         other => panic!("two agreeing attestors must meet a quorum of 2, got {other:?}"),
@@ -339,6 +341,7 @@ fn quorum_end_to_end_through_attest_as() {
         &SEVERITY_CRITICAL,
         &0,
         &hash(&env),
+        &4,
     );
     assert!(safe());
 
@@ -348,6 +351,7 @@ fn quorum_end_to_end_through_attest_as() {
         &SEVERITY_HIGH,
         &MECH_CLAWBACK_ENABLED,
         &hash(&env),
+        &4,
     );
     assert_eq!(quorum(), Quorum::Contested(3));
     assert!(!safe());
@@ -357,7 +361,7 @@ fn quorum_end_to_end_through_attest_as() {
     client.revoke_as(&b, &asset);
     assert_eq!(quorum(), Quorum::Unavailable(1));
 
-    client.attest_as(&b, &asset, &SEVERITY_CLEAR, &0, &hash(&env));
+    client.attest_as(&b, &asset, &SEVERITY_CLEAR, &0, &hash(&env), &4);
     env.ledger().set_timestamp(1_601);
     assert_eq!(quorum(), Quorum::Unavailable(0));
     assert!(!safe());
@@ -373,21 +377,33 @@ fn quorum_reads_the_admins_most_recent_claim() {
     let safe = || client.is_safe_quorum(&asset, &set, &1, &SEVERITY_MEDIUM, &0);
 
     env.ledger().set_timestamp(1_000);
-    client.attest_as(&admin, &asset, &SEVERITY_CLEAR, &0, &hash(&env));
+    client.attest_as(&admin, &asset, &SEVERITY_CLEAR, &0, &hash(&env), &4);
     assert!(safe());
 
     env.ledger().set_timestamp(2_000);
-    client.attest(&asset, &SEVERITY_HIGH, &MECH_CLAWBACK_ENABLED, &hash(&env));
+    client.attest(
+        &asset,
+        &SEVERITY_HIGH,
+        &MECH_CLAWBACK_ENABLED,
+        &hash(&env),
+        &4,
+    );
     assert!(!safe());
 
     env.ledger().set_timestamp(3_000);
-    client.attest_as(&admin, &asset, &SEVERITY_LOW, &0, &hash(&env));
+    client.attest_as(&admin, &asset, &SEVERITY_LOW, &0, &hash(&env), &4);
     assert!(safe());
 
     // Same ledger: order is unknown, so the higher severity stands.
-    client.attest(&asset, &SEVERITY_HIGH, &MECH_CLAWBACK_ENABLED, &hash(&env));
+    client.attest(
+        &asset,
+        &SEVERITY_HIGH,
+        &MECH_CLAWBACK_ENABLED,
+        &hash(&env),
+        &4,
+    );
     assert!(!safe());
-    client.attest_as(&admin, &asset, &SEVERITY_CLEAR, &0, &hash(&env));
+    client.attest_as(&admin, &asset, &SEVERITY_CLEAR, &0, &hash(&env), &4);
     assert!(!safe());
 
     // Each revoke withdraws only its own store.
